@@ -23,6 +23,7 @@ studio_app = typer.Typer(add_completion=False, no_args_is_help=False, invoke_wit
 presets_app = typer.Typer(add_completion=False, no_args_is_help=True)
 catalog_app = typer.Typer(add_completion=False, no_args_is_help=False, invoke_without_command=True)
 project_app = typer.Typer(add_completion=False, no_args_is_help=True)
+config_app = typer.Typer(add_completion=False, no_args_is_help=True)
 device_app = typer.Typer(add_completion=False, no_args_is_help=True)
 files_app = typer.Typer(add_completion=False, no_args_is_help=True)
 print_app = typer.Typer(add_completion=False, no_args_is_help=True)
@@ -31,6 +32,7 @@ app.add_typer(studio_app, name="studio", help="Official Bambu Studio binary.")
 app.add_typer(presets_app, name="presets", help="System/user preset list and flatten.")
 app.add_typer(catalog_app, name="catalog", help="PrintConfig keys from flattened defaults.")
 app.add_typer(project_app, name="project", help="Create and inspect 3MF projects.")
+app.add_typer(config_app, name="config", help="Process → Global and any PrintConfig key.")
 app.add_typer(device_app, name="device", help="LAN MQTT/FTPS/camera (LAN Only + Developer Mode).")
 device_app.add_typer(files_app, name="files", help="FTPS :990 file list/push/pull.")
 device_app.add_typer(print_app, name="print", help="Start/pause/resume/stop a print.")
@@ -331,7 +333,14 @@ def cmd_set(
         fail(str(exc))
     for w in rec.get("warnings") or []:
         log("warning: " + w)
-    emit(rec, "set " + " ".join(assignments) + f"\nsidecar {rec['sidecar']}")
+    from bbl.agent import next_after_set
+
+    emit(
+        rec,
+        "set " + " ".join(assignments) + f"\nsidecar {rec['sidecar']}" + ("\nbaked into 3mf" if rec.get("baked") else ""),
+        summary=f"set {len(assignments)} key(s) on {project.name}",
+        next_cmds=next_after_set(str(project)),
+    )
 
 
 @app.command("get")
@@ -348,6 +357,90 @@ def cmd_get(
     if not rec.get("ok"):
         fail(rec.get("error") or "not found", key=key)
     emit(rec, f"{rec['key']} = {rec['value']!r}  ({rec.get('source')})")
+
+
+@config_app.command("keys")
+def config_keys(
+    group: Optional[str] = typer.Option(None, "--group", help="quality|strength|speed|support|others"),
+) -> None:
+    """List Process → Global keys the agent can set, with enums."""
+    from bbl.settings import PROCESS_GROUPS, schema
+
+    try:
+        rows = schema(group=group)
+    except ValueError as exc:
+        fail(str(exc))
+    lines = [f"{r['group']:10} {r['key']:40} {','.join(r.get('choices') or [])}" for r in rows]
+    emit(
+        {"ok": True, "groups": list(PROCESS_GROUPS), "count": len(rows), "keys": rows},
+        "\n".join(lines),
+        summary=f"{len(rows)} process keys",
+        next_cmds=["bbl --json config show PROJECT.3mf --group quality"],
+    )
+
+
+@config_app.command("show")
+def config_show(
+    project: Path = typer.Argument(..., exists=True),
+    group: Optional[str] = typer.Option(None, "--group", help="quality|strength|speed|support|others"),
+) -> None:
+    """Current Process → Global values from the 3MF (what Studio will slice)."""
+    from bbl.settings import show_process
+
+    try:
+        rec = show_process(project, group=group)
+    except ValueError as exc:
+        fail(str(exc))
+    lines = []
+    for row in rec["settings"]:
+        mark = " " if row["present"] else "?"
+        lines.append(f"{mark} {row['group']:10} {row['key']:36} {row['value']!r}")
+    emit(rec, "\n".join(lines), summary=f"{rec['count']} keys ({group or 'all groups'})", next_cmds=[f"bbl --json config set {project} layer_height=0.2"])
+
+
+@config_app.command("get")
+def config_get(
+    project: Path = typer.Argument(..., exists=True),
+    key: str = typer.Argument(...),
+) -> None:
+    from bbl.keys import parse_dotted
+    from bbl.project import get_key
+    from bbl.settings import ENUMS, group_for
+
+    try:
+        rec = get_key(project, key)
+    except (FileNotFoundError, ValueError) as exc:
+        fail(str(exc))
+    if not rec.get("ok"):
+        fail(rec.get("error") or "not found", key=key)
+    _, _, bare = parse_dotted(key)
+    rec["group"] = group_for(bare)
+    if bare in ENUMS:
+        rec["choices"] = ENUMS[bare]
+    emit(rec, f"{rec['key']} = {rec['value']!r}  ({rec.get('source')})", summary=f"{rec['key']}={rec['value']!r}")
+
+
+@config_app.command("set")
+def config_set(
+    project: Path = typer.Argument(..., exists=True),
+    assignments: list[str] = typer.Argument(..., help="KEY=VALUE — any PrintConfig key, e.g. layer_height=0.16"),
+) -> None:
+    """Set keys and bake them into the 3MF so Studio and `bbl slice` both see them."""
+    from bbl.agent import next_after_set
+    from bbl.project import set_keys
+
+    try:
+        rec = set_keys(project, assignments)
+    except (FileNotFoundError, ValueError) as exc:
+        fail(str(exc))
+    for w in rec.get("warnings") or []:
+        log("warning: " + w)
+    emit(
+        rec,
+        "set " + " ".join(assignments) + ("\nbaked into 3mf" if rec.get("baked") else ""),
+        summary=f"set {len(assignments)} key(s)",
+        next_cmds=next_after_set(str(project)),
+    )
 
 
 @app.command("slice")

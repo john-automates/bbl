@@ -28,8 +28,12 @@ Global: `--json` (stdout = one JSON object), `--verbose` / `-v` (stderr).
 | `bbl project create` | `--from MODEL` (repeat) `--printer --process --filament` (repeat) `--filament-ids` `--assemble 0,1` `--preview plate.png` `-o project.3mf` | Multi-STL + optional fuse + plate PNG |
 | `bbl project info PROJECT` | | Official `--info` + 3MF metadata |
 | `bbl project preview PROJECT` | `-o plate.png --plate 1` | Extract Studio plate thumbnail |
-| `bbl set PROJECT KEY=VALUE…` | | Sidecar `PROJECT.bbl.json`; applied on next slice as `--key=value` |
-| `bbl get PROJECT KEY` | | Sidecar, then flattened presets, then 3MF |
+| `bbl set PROJECT KEY=VALUE…` | | Sidecar + bake into 3MF `project_settings` |
+| `bbl get PROJECT KEY` | | Sidecar, then 3MF, then flattened presets |
+| `bbl config keys` | `--group quality\|strength\|speed\|support\|others` | Process → Global schema + enums |
+| `bbl config show PROJECT` | `--group` | Live values from the 3MF |
+| `bbl config get PROJECT KEY` | | One key + group + choices |
+| `bbl config set PROJECT KEY=VALUE…` | | Same bake as `bbl set` |
 | `bbl slice PROJECT` | `--plate 0` `-o out.gcode.3mf` `--timeout 600` | Isolated cwd, xvfb, official `--slice` |
 | `bbl estimate PROJECT` | | `slice_info` / result.json; errors if not sliced |
 

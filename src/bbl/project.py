@@ -378,7 +378,21 @@ def set_keys(project: Path, assignments: list[str]) -> dict[str, Any]:
         existing.append(ov.raw)
         data["assignments"] = existing
     save_sidecar(project, data)
-    return {"ok": True, "project": str(project), "sidecar": str(sidecar_path(project)), "overrides": data["overrides"], "warnings": warnings}
+    baked: dict[str, Any] = {"ok": False, "baked": False}
+    try:
+        from bbl.settings import bake_assignments
+
+        baked = bake_assignments(project, [ov.raw for ov in ovs])
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        warnings.append(f"3mf bake skipped: {exc}")
+    return {
+        "ok": True,
+        "project": str(project),
+        "sidecar": str(sidecar_path(project)),
+        "overrides": data["overrides"],
+        "baked": bool(baked.get("baked")),
+        "warnings": warnings,
+    }
 
 
 def get_key(project: Path, key: str) -> dict[str, Any]:
@@ -397,15 +411,18 @@ def get_key(project: Path, key: str) -> dict[str, Any]:
         if ov.key == bare or ov.dotted == key:
             return {"ok": True, "key": key, "value": ov.value, "source": "sidecar"}
 
+    meta = read_3mf_metadata(project)
+    ps = meta.get("project_settings") or {}
+    if bare in ps:
+        value = ps[bare]
+        if isinstance(value, list) and index is not None and index < len(value):
+            value = value[index]
+        return {"ok": True, "key": bare, "value": value, "source": "project_settings"}
+
     machine = data.get("machine")
     process = data.get("process")
     filaments = data.get("filaments") or []
     if not machine:
-        # try 3mf embedded
-        meta = read_3mf_metadata(project)
-        ps = meta.get("project_settings") or {}
-        if bare in ps:
-            return {"ok": True, "key": bare, "value": ps[bare], "source": "project_settings"}
         raise FileNotFoundError("no sidecar presets; run project create or set machine/process first")
     triplet = flatten_triplet(machine, process or "", filaments or ["Bambu PLA Basic @BBL P1S"])
     blobs = {
