@@ -2,7 +2,8 @@ import json
 import zipfile
 from pathlib import Path
 
-from bbl.project import get_key, set_keys
+from bbl.keys import parse_assignment
+from bbl.project import apply_overrides_to_flat, get_key, set_keys
 from bbl.settings import bake_assignments, read_project_settings, schema, show_process
 
 
@@ -51,3 +52,14 @@ def test_set_keys_bakes_filament_slot(tmp_path):
     got = get_key(src, "filament[1].filament_scarf_seam_type")
     assert got["ok"] is True
     assert got["value"] == "contour"
+
+
+def test_bare_process_keys_do_not_pollute_machine():
+    machine = {"nozzle_diameter": ["0.4", "0.4"], "layer_height": "0.2"}
+    process = {"layer_height": "0.2"}
+    ovs = [parse_assignment("layer_height=0.16")]
+    apply_overrides_to_flat(machine, ovs, "machine")
+    apply_overrides_to_flat(process, ovs, "process")
+    assert machine["layer_height"] == "0.2"
+    assert machine["nozzle_diameter"] == ["0.4", "0.4"]
+    assert process["layer_height"] == "0.16"

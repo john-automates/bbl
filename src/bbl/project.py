@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from bbl.keys import Override, cli_flag, coerce_into, parse_assignment
+from bbl.keys import Override, coerce_into, parse_assignment
 from bbl.output import log, vlog
 from bbl.presets import (
     build_index,
@@ -90,21 +90,16 @@ def save_sidecar(project: Path, data: dict[str, Any]) -> Path:
 
 def apply_overrides_to_flat(flat: dict[str, Any], overrides: list[Override], scope: str) -> None:
     for ov in overrides:
-        if ov.scope not in (scope, "unknown"):
-            # unknown (bare key) applies to all flats so --key=value is enough;
-            # also bake into process if the key exists there, else the matching scope.
-            if ov.scope != "unknown":
-                continue
-            if ov.key not in flat and scope != "process":
-                continue
+        # Bare KEY=VALUE is Process → Global. Do not copy those onto the machine
+        # flat: H2C machine JSON already contains the same key names, and writing
+        # scalars over multi-nozzle arrays makes Studio report "No valid nozzle".
+        target = "process" if ov.scope == "unknown" else ov.scope
+        if target != scope:
+            continue
         if ov.key in flat:
             flat[ov.key] = coerce_into(flat[ov.key], ov.value)
         else:
             flat[ov.key] = ov.value
-
-
-def override_flags(overrides: list[Override]) -> list[str]:
-    return [cli_flag(ov.key, ov.value) for ov in overrides]
 
 
 def assignments_from_sidecar(data: dict[str, Any]) -> list[Override]:
@@ -488,7 +483,10 @@ def slice_project(
             "--debug",
             "2",
         ]
-        args.extend(override_flags(ovs))
+        # Do not pass PrintConfig as --hyphen-flags. Official CLI only accepts a
+        # handful of those names (`Invalid option --adaptive-layer-height`).
+        # Overrides already live in the flattened --load-settings JSON and in
+        # the baked 3MF project_settings.
         if extra_args:
             args.extend(extra_args)
         args.append(str(project))
