@@ -54,6 +54,18 @@ Every JSON object may include `summary` (one line) and `next` (suggested command
 - H2C / X1 camera snap needs `ffmpeg` on PATH (`--mode rtsps`).
 - Do not start a print while `state` is RUNNING or PAUSE.
 
+## CAD (design printable models)
+
+When the user wants a new part, not just a slice: read `.cursor/skills/build-3d-models/SKILL.md` and follow that loop. Sibling skills cover FDM rules, OpenSCAD, fits, the mesh gate, and Fusion (only if asked).
+
+```
+design (orientation + walls + clearance)
+→ openscad export (already bed-oriented)
+→ bbl --json check / mesh assert
+→ bbl project create / config set
+→ slice / inspect / print
+```
+
 ## Identity
 
 Prefer a saved profile: `bbl device add --ip --serial --access-code --name h2c --model h2c` then `BAMBU_PRINTER=h2c`.
