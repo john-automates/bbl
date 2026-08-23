@@ -27,7 +27,15 @@ def next_after_summary(state: str, *, ready: bool | None = None) -> list[str]:
 
 
 def next_after_create(output: str) -> list[str]:
-    return [f"bbl --json slice {output}", f"bbl --json project preview {output} -o plate.png"]
+    return [
+        f"bbl --json config show {output} --group quality",
+        f"bbl --json slice {output}",
+        f"bbl --json project preview {output} -o plate.png",
+    ]
+
+
+def next_after_set(project: str) -> list[str]:
+    return [f"bbl --json config show {project}", f"bbl --json slice {project}"]
 
 
 def next_after_slice(output: str) -> list[str]:

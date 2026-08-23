@@ -56,3 +56,17 @@ def test_watch_help_until():
     r = runner.invoke(app, ["device", "watch", "--help"])
     assert r.exit_code == 0
     assert "--until" in r.stdout
+
+
+def test_config_help():
+    r = runner.invoke(app, ["config", "--help"])
+    assert r.exit_code == 0
+    assert "keys" in r.stdout
+    assert "show" in r.stdout
+
+
+def test_config_keys_quality():
+    r = runner.invoke(app, ["--json", "config", "keys", "--group", "quality"])
+    assert r.exit_code == 0
+    assert "layer_height" in r.stdout
+    assert "seam_position" in r.stdout

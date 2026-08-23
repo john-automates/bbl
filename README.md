@@ -54,6 +54,16 @@ bbl device watch --until done
 
 `--json` adds a one-line `summary` and a `next` list of suggested commands. See [SKILL.md](SKILL.md) for agent rules.
 
+Process → Global (layer height, walls, infill, seam, brim, …) is first-class:
+
+```bash
+bbl --json config keys --group quality
+bbl --json config show project.3mf --group quality
+bbl --json config set project.3mf layer_height=0.16 wall_loops=3 seam_position=rear
+```
+
+`config set` / `bbl set` bake into the 3MF so Studio and `bbl slice` see the same values. Any PrintConfig key is allowed, including ones not in the grouped list.
+
 `print start` refuses unless `device ready` would pass. Override only with `--force`.
 
 ## Device writes
@@ -81,6 +91,7 @@ bbl version | doctor | studio which
 bbl presets list|show|flatten
 bbl catalog | catalog get KEY
 bbl project create|info|preview
+bbl config keys|show|get|set
 bbl set | get | slice | estimate
 bbl device discover|add|ls|summary|ready|match|status|watch|ams|info|hms
 bbl device files ls|push
