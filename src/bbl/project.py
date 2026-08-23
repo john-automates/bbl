@@ -166,7 +166,7 @@ def write_flats(work: Path, triplet: dict[str, Any]) -> dict[str, Path]:
 
 
 def create_project(
-    model: Path,
+    model: Path | list[Path],
     *,
     printer: str,
     process: str,
@@ -174,12 +174,19 @@ def create_project(
     output: Path,
     extra_args: list[str] | None = None,
     timeout: float = 300.0,
+    filament_ids: list[int] | None = None,
+    assemble: list[list[int]] | None = None,
+    preview: Path | None = None,
 ) -> dict[str, Any]:
-    model = model.resolve()
+    models = [model] if isinstance(model, Path) else list(model)
+    models = [m.resolve() for m in models]
     output = output.resolve()
-    if not model.is_file():
-        raise FileNotFoundError(f"model not found: {model}")
+    missing = [str(m) for m in models if not m.is_file()]
+    if missing:
+        raise FileNotFoundError("model not found: " + ", ".join(missing))
     filaments = [filament] if isinstance(filament, str) else list(filament)
+    if len(filaments) == 1 and len(models) > 1:
+        filaments = filaments * len(models)
     triplet = flatten_triplet(printer, process, filaments)
     output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -207,8 +214,10 @@ def create_project(
             str(outdir),
             "--debug",
             "2",
-            str(model),
         ]
+        if filament_ids:
+            args.extend(["--load-filament-ids", ",".join(str(i) for i in filament_ids)])
+        args.extend(str(m) for m in models)
         if extra_args:
             args = extra_args + args
         result = run_studio(args, cwd=work, timeout=timeout)
@@ -230,13 +239,26 @@ def create_project(
                     "machine": triplet["resolved"]["machine"],
                     "process": triplet["resolved"]["process"],
                     "filaments": triplet["resolved"]["filaments"],
-                    "source_model": str(model),
+                    "source_model": str(models[0]),
+                    "source_models": [str(m) for m in models],
                     "overrides": {},
                     "assignments": [],
                 },
             )
+            if assemble:
+                from bbl.threemf import assemble_objects
+
+                result["assemble"] = assemble_objects(output, assemble)
+            if preview:
+                from bbl.threemf import extract_plate_preview
+
+                try:
+                    result["preview"] = extract_plate_preview(output, preview)
+                except FileNotFoundError as exc:
+                    result["preview"] = {"ok": False, "error": str(exc)}
         result["output"] = str(output) if output.is_file() else None
         result["resolved"] = triplet["resolved"]
+        result["models"] = [str(m) for m in models]
         return result
 
 

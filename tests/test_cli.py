@@ -29,3 +29,30 @@ def test_device_help():
     r = runner.invoke(app, ["device", "--help"])
     assert r.exit_code == 0
     assert "discover" in r.stdout
+    assert "summary" in r.stdout
+    assert "ready" in r.stdout
+    assert "match" in r.stdout
+
+
+def test_doctor_help():
+    r = runner.invoke(app, ["doctor", "--help"])
+    assert r.exit_code == 0
+
+
+def test_project_create_help_lists_multi_from():
+    r = runner.invoke(app, ["project", "create", "--help"])
+    assert r.exit_code == 0
+    assert "--from" in r.stdout
+    assert "--assemble" in r.stdout
+
+
+def test_project_preview_help():
+    r = runner.invoke(app, ["project", "preview", "--help"])
+    assert r.exit_code == 0
+    assert "--plate" in r.stdout
+
+
+def test_watch_help_until():
+    r = runner.invoke(app, ["device", "watch", "--help"])
+    assert r.exit_code == 0
+    assert "--until" in r.stdout

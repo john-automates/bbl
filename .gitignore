@@ -17,6 +17,7 @@ venv/
 tests/out/
 .bbl-work/
 printers.toml
+result.json
 snap.jpg
 *.AppImage
 squashfs-root/

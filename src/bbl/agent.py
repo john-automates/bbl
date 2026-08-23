@@ -1,0 +1,46 @@
+"""Compact agent-facing payloads: summary line + suggested next commands."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def attach(data: dict[str, Any], *, summary: str | None = None, next_cmds: list[str] | None = None) -> dict[str, Any]:
+    if summary:
+        data["summary"] = summary
+    if next_cmds is not None:
+        data["next"] = next_cmds
+    return data
+
+
+def next_after_summary(state: str, *, ready: bool | None = None) -> list[str]:
+    s = (state or "").upper()
+    if s == "RUNNING":
+        return ["bbl --json device watch --until done", "bbl --json device camera snap -o snap.jpg"]
+    if s == "PAUSE":
+        return ["bbl --json device print resume --confirm", "bbl --json device hms"]
+    if s in ("FAILED",):
+        return ["bbl --json device hms", "bbl --json device camera snap -o snap.jpg"]
+    if ready is False:
+        return ["bbl --json device ready PROJECT.gcode.3mf"]
+    return ["bbl --json device ready PROJECT.gcode.3mf", "bbl --json device match PROJECT.gcode.3mf"]
+
+
+def next_after_create(output: str) -> list[str]:
+    return [f"bbl --json slice {output}", f"bbl --json project preview {output} -o plate.png"]
+
+
+def next_after_slice(output: str) -> list[str]:
+    return [
+        f"bbl --json estimate {output}",
+        f"bbl --json device match {output}",
+        f"bbl --json device ready {output}",
+    ]
+
+
+def next_after_ready(ready: bool, project: str | None) -> list[str]:
+    if ready and project:
+        return [f"bbl --json device print start {project} --use-ams --confirm"]
+    if project:
+        return [f"bbl --json device match {project}", "bbl --json device summary"]
+    return ["bbl --json device summary"]
