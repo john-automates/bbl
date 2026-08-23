@@ -16,11 +16,14 @@ bbl --help
 bbl studio which
 ```
 
-Point at Studio if it is not on `PATH`:
+Point at Studio if it is not on `PATH`. On macOS, `bbl` also searches `/Applications/BambuStudio.app`:
 
 ```bash
 export BBL_STUDIO=/path/to/bambu-studio          # AppImage, AppRun, or BambuStudio.exe
 export BBL_PROFILES_ROOT=/path/to/resources/profiles
+# macOS (optional; auto-detected):
+#   export BBL_STUDIO="/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"
+#   export BBL_PROFILES_ROOT="/Applications/BambuStudio.app/Contents/Resources/profiles"
 # Headless Linux slicing needs xvfb:
 #   sudo apt install xvfb
 ```
@@ -29,22 +32,29 @@ export BBL_PROFILES_ROOT=/path/to/resources/profiles
 ## Agent workflow
 
 ```bash
-bbl project create --from model.stl \
-  --printer "Bambu Lab P1S 0.4 nozzle" \
-  --process "0.20mm Standard @BBL P1S" \
-  --filament "Bambu PLA Basic @BBL P1S" \
+bbl doctor
+bbl project create --from body.stl --from art.stl \
+  --printer "Bambu Lab H2C 0.4 nozzle" \
+  --process "0.20mm Standard @BBL H2C" \
+  --filament "Bambu PLA Basic @BBL H2C" \
+  --filament "Bambu PLA Basic @BBL H2C" \
+  --filament-ids 3,2 \
+  --assemble 0,1 \
+  --preview plate.png \
   -o project.3mf
 
-bbl set project.3mf process.layer_height=0.16 enable_support=0
 bbl slice project.3mf -o out.gcode.3mf
 bbl estimate out.gcode.3mf
-
-# Printer: LAN Only + Developer Mode, then IP + serial + 8-digit access code
-bbl device add --ip 192.168.1.50 --serial 01P00A000000000 --access-code YOURCODE --name p1s
-bbl device print start out.gcode.3mf --plate 1 --use-ams --ams-mapping 0 --confirm
+bbl device summary
+bbl device match out.gcode.3mf
+bbl device ready out.gcode.3mf
+bbl device print start out.gcode.3mf --use-ams --ams-mapping 3,1 --confirm
+bbl device watch --until done
 ```
 
-Pass `--json` on any command for a single JSON object on stdout (logs go to stderr).
+`--json` adds a one-line `summary` and a `next` list of suggested commands. See [SKILL.md](SKILL.md) for agent rules.
+
+`print start` refuses unless `device ready` would pass. Override only with `--force`.
 
 ## Device writes
 
@@ -67,12 +77,12 @@ Any PrintConfig key can be set (`process.layer_height`, `filament[0].nozzle_temp
 See [COMMANDS.md](COMMANDS.md).
 
 ```
-bbl version | studio which | studio --help-raw
+bbl version | doctor | studio which
 bbl presets list|show|flatten
 bbl catalog | catalog get KEY
-bbl project create|info
+bbl project create|info|preview
 bbl set | get | slice | estimate
-bbl device discover|add|ls|status|watch|ams|info|hms|lights|gcode
+bbl device discover|add|ls|summary|ready|match|status|watch|ams|info|hms
 bbl device files ls|push
 bbl device print start|pause|resume|stop
 bbl device camera snap

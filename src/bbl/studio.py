@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -67,8 +68,15 @@ def resolve_studio() -> Path:
     if which:
         return Path(which).resolve()
 
+    for mac in (
+        Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"),
+        Path.home() / "Applications/BambuStudio.app/Contents/MacOS/BambuStudio",
+    ):
+        if mac.exists():
+            return mac.resolve()
+
     raise FileNotFoundError(
-        "Official Bambu Studio binary not found. Set BBL_STUDIO or install the AppImage."
+        "Official Bambu Studio binary not found. Set BBL_STUDIO or install the AppImage / BambuStudio.app."
     )
 
 
@@ -90,6 +98,13 @@ def resolve_profiles_root() -> Path:
     guess = studio.parent / "squashfs-root" / "resources" / "profiles"
     if (guess / "BBL" / "machine").is_dir():
         return guess.resolve()
+    # macOS app bundle + Studio user data
+    mac_app = studio.parent.parent / "Resources" / "profiles"
+    if (mac_app / "BBL" / "machine").is_dir():
+        return mac_app.resolve()
+    mac_user = Path.home() / "Library/Application Support/BambuStudio/system"
+    if (mac_user / "BBL" / "machine").is_dir():
+        return mac_user.resolve()
     raise FileNotFoundError("Could not locate resources/profiles/BBL")
 
 
@@ -98,6 +113,8 @@ def _needs_xvfb(binary: Path) -> bool:
         return False
     if binary.name == "bambu-studio-cli":
         return False  # wrapper already runs xvfb-run
+    if sys.platform == "darwin" or ".app/Contents/MacOS" in str(binary):
+        return False
     return True
 
 

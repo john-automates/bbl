@@ -572,16 +572,16 @@ def fmt_ams(print_state: dict[str, Any]) -> str:
 
 
 def fmt_hms(print_state: dict[str, Any]) -> str:
-    hms = print_state.get("hms") or []
+    from bbl.hms import decode_list
+
+    decoded = decode_list(print_state.get("hms") or [])
     err = print_state.get("print_error") or 0
     lines = [f"print_error: {err} (0x{int(err):08X})" if err else "print_error: 0"]
-    if not hms:
+    if not decoded:
         lines.append("hms: (none)")
         return "\n".join(lines)
-    for item in hms:
-        attr = item.get("attr")
-        code = item.get("code")
-        lines.append(f"hms attr={attr} code={code}  wiki: https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/")
+    for item in decoded:
+        lines.append(f"hms {item['id']}: {item['text']}  {item['wiki']}")
     return "\n".join(lines)
 
 

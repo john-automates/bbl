@@ -1,4 +1,5 @@
 from bbl.device import (
+    fmt_hms,
     payload_gcode_line,
     payload_ledctrl,
     payload_pause,
@@ -50,3 +51,9 @@ def test_confirm_required():
     with pytest.raises(SystemExit):
         require_confirm(False, "print start")
     require_confirm(True, "print start")
+
+
+def test_fmt_hms_decodes():
+    text = fmt_hms({"print_error": 0, "hms": [{"attr": 0x07002000, "code": 0x00020025}]})
+    assert "0700_2000_0002_0025" in text
+    assert "humidity" in text.lower()

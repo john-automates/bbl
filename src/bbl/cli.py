@@ -80,6 +80,19 @@ def cmd_version() -> None:
     )
 
 
+@app.command("doctor")
+def cmd_doctor(
+    no_device: bool = typer.Option(False, "--no-device", help="Skip SSDP/MQTT probes."),
+    timeout: float = typer.Option(4.0, "--timeout"),
+) -> None:
+    """Find Studio, profiles, ffmpeg, saved printers, and probe the LAN."""
+    from bbl.inspect import run_doctor
+
+    rec = run_doctor(try_device=not no_device, timeout=timeout)
+    lines = [f"{'ok' if c['ok'] else 'FAIL':4} {c['name']:14} {c['detail']}" for c in rec["checks"]]
+    emit(rec, "\n".join(lines) + f"\n{rec['summary']}", summary=rec["summary"], next_cmds=rec.get("next"))
+
+
 @studio_app.callback(invoke_without_command=True)
 def studio_root(
     ctx: typer.Context,
@@ -207,19 +220,41 @@ def catalog_get(key: str = typer.Argument(...)) -> None:
 
 # ----- project -----
 
+def _split_csv_ints(raw: str) -> list[int]:
+    return [int(x) for x in raw.split(",") if x.strip() != ""]
+
+
 @project_app.command("create")
 def project_create(
-    model: Path = typer.Option(..., "--from", help="Input STL/3MF/OBJ."),
+    models: list[Path] = typer.Option(..., "--from", help="Input STL/3MF/OBJ. Repeat for several parts."),
     printer: str = typer.Option(..., "--printer", help='e.g. "Bambu Lab P1S 0.4 nozzle"'),
     process: str = typer.Option(..., "--process"),
-    filament: str = typer.Option(..., "--filament"),
+    filaments: list[str] = typer.Option(..., "--filament", help="Repeat or comma-separate for multi-color."),
     output: Path = typer.Option(..., "-o", "--output"),
+    filament_ids: Optional[str] = typer.Option(None, "--filament-ids", help="1-based Studio ids, e.g. 3,2,1"),
+    assemble: Optional[list[str]] = typer.Option(None, "--assemble", help="0-based model indices to fuse, e.g. 0,1"),
+    preview: Optional[Path] = typer.Option(None, "--preview", help="Write plate PNG if Studio produced one."),
 ) -> None:
+    from bbl.agent import next_after_create
     from bbl.project import create_project
 
+    fila: list[str] = []
+    for item in filaments:
+        fila.extend([x.strip() for x in item.split(",") if x.strip()])
+    groups = [_split_csv_ints(g) for g in (assemble or [])] or None
+    ids = _split_csv_ints(filament_ids) if filament_ids else None
     try:
-        result = create_project(model, printer=printer, process=process, filament=filament, output=output)
-    except FileNotFoundError as exc:
+        result = create_project(
+            models,
+            printer=printer,
+            process=process,
+            filament=fila,
+            output=output,
+            filament_ids=ids,
+            assemble=groups,
+            preview=preview,
+        )
+    except (FileNotFoundError, ValueError) as exc:
         fail(str(exc))
     if not result.get("ok") or not result.get("output"):
         fail(
@@ -232,14 +267,34 @@ def project_create(
         {
             "ok": True,
             "output": result["output"],
+            "models": result.get("models"),
             "resolved": result.get("resolved"),
             "elapsed_s": result.get("elapsed_s"),
+            "assemble": result.get("assemble"),
+            "preview": result.get("preview"),
         },
         f"wrote {result['output']}\n"
         f"machine={result['resolved']['machine']}\n"
         f"process={result['resolved']['process']}\n"
         f"filament={', '.join(result['resolved']['filaments'])}",
+        summary=f"created {result['output']}",
+        next_cmds=next_after_create(result["output"]),
     )
+
+
+@project_app.command("preview")
+def project_preview(
+    project: Path = typer.Argument(..., exists=True),
+    output: Path = typer.Option(..., "-o", "--output"),
+    plate: int = typer.Option(1, "--plate"),
+) -> None:
+    from bbl.threemf import extract_plate_preview
+
+    try:
+        rec = extract_plate_preview(project, output, plate=plate)
+    except FileNotFoundError as exc:
+        fail(str(exc))
+    emit(rec, f"wrote {rec['output']} from {rec['source']}", summary=f"preview {rec['output']}")
 
 
 @project_app.command("info")
@@ -318,6 +373,9 @@ def cmd_slice(
             stderr_tail=(result.get("stderr") or "")[-2000:],
         )
     est = result.get("estimate") or {}
+    from bbl.agent import next_after_slice
+
+    outp = result.get("output") or str(project)
     emit(
         {
             "ok": True,
@@ -329,6 +387,8 @@ def cmd_slice(
             "result": result.get("result"),
         },
         f"sliced {result.get('output')}\nelapsed {result.get('elapsed_s')}s\nestimate {est}",
+        summary=f"sliced {outp}",
+        next_cmds=next_after_slice(outp),
     )
 
 
@@ -470,6 +530,144 @@ def device_ls() -> None:
     emit({"ok": True, "printers": printers}, "\n".join(lines) or "(no saved printers)")
 
 
+def _discover_for(ident) -> dict | None:
+    try:
+        from bbl.device import discover
+        from bbl.inspect import find_discover_for_serial
+
+        found = discover(timeout=2.0)
+        return find_discover_for_serial(ident.serial, found)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@device_app.command("summary")
+def device_summary(
+    ctx: typer.Context,
+    ip: Optional[str] = typer.Option(None, "--ip"),
+    serial: Optional[str] = typer.Option(None, "--serial"),
+    access_code: Optional[str] = typer.Option(None, "--access-code"),
+    name: Optional[str] = typer.Option(None, "--name", "-n"),
+    model: Optional[str] = typer.Option(None, "--model"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    confirm: bool = typer.Option(False, "--confirm", "--yes"),
+    ident_timeout: Optional[float] = typer.Option(None, "--timeout"),
+) -> None:
+    """Compact machine state for agents: job, AMS, HMS text, write capability."""
+    _merge_ident(ctx, ip=ip, serial=serial, access_code=access_code, name=name, model=model, dry_run=dry_run, confirm=confirm, timeout=ident_timeout)
+    from bbl.agent import next_after_summary
+    from bbl.device import mqtt_snapshot
+    from bbl.inspect import build_summary
+
+    flags = _flags(ctx)
+    if flags.get("dry_run"):
+        emit({"ok": True, "dry_run": True, "op": "summary"}, "dry-run: device summary")
+        return
+    ident = _ident(ctx)
+    try:
+        snap = mqtt_snapshot(ident, timeout=float(flags.get("timeout") or 8))
+    except Exception as exc:  # noqa: BLE001
+        fail(f"summary failed: {exc}")
+    rec = build_summary(
+        snap.get("print") or {},
+        snap.get("version"),
+        discover=_discover_for(ident),
+        model=ident.model,
+    )
+    rec["printer"] = ident.redacted()
+    lines = [
+        rec["summary"],
+        f"bed {rec.get('bed_c')}/{rec.get('bed_target_c')}C  nozzle {rec.get('nozzle_c')}/{rec.get('nozzle_target_c')}C",
+        rec.get("write_note") or "",
+    ]
+    for h in rec.get("hms") or []:
+        lines.append(f"HMS {h['id']}: {h['text']}")
+    emit(rec, "\n".join(x for x in lines if x), summary=rec["summary"], next_cmds=next_after_summary(rec.get("state") or ""))
+
+
+@device_app.command("ready")
+def device_ready(
+    ctx: typer.Context,
+    project: Optional[Path] = typer.Argument(None, help="Sliced .gcode.3mf to check against AMS."),
+    skip_ams: bool = typer.Option(False, "--skip-ams"),
+    ip: Optional[str] = typer.Option(None, "--ip"),
+    serial: Optional[str] = typer.Option(None, "--serial"),
+    access_code: Optional[str] = typer.Option(None, "--access-code"),
+    name: Optional[str] = typer.Option(None, "--name", "-n"),
+    model: Optional[str] = typer.Option(None, "--model"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    confirm: bool = typer.Option(False, "--confirm", "--yes"),
+    ident_timeout: Optional[float] = typer.Option(None, "--timeout"),
+) -> None:
+    """Preflight: idle, HMS, write mode, AMS match, sliced project."""
+    _merge_ident(ctx, ip=ip, serial=serial, access_code=access_code, name=name, model=model, dry_run=dry_run, confirm=confirm, timeout=ident_timeout)
+    from bbl.agent import next_after_ready
+    from bbl.device import mqtt_snapshot
+    from bbl.inspect import assess_ready
+
+    flags = _flags(ctx)
+    if flags.get("dry_run"):
+        emit({"ok": True, "dry_run": True, "op": "ready"}, "dry-run: device ready")
+        return
+    ident = _ident(ctx)
+    try:
+        snap = mqtt_snapshot(ident, timeout=float(flags.get("timeout") or 8))
+    except Exception as exc:  # noqa: BLE001
+        fail(f"ready failed: {exc}")
+    rec = assess_ready(
+        snap.get("print") or {},
+        project=project,
+        version=snap.get("version"),
+        discover=_discover_for(ident),
+        model=ident.model,
+        skip_ams=skip_ams,
+    )
+    rec["printer"] = ident.redacted()
+    human = rec["summary"]
+    if rec.get("reasons"):
+        human += "\n" + "\n".join(f"- {r}" for r in rec["reasons"])
+    emit(rec, human, summary=rec["summary"], next_cmds=next_after_ready(bool(rec.get("ready")), str(project) if project else None))
+    if not rec.get("ready"):
+        raise typer.Exit(2)
+
+
+@device_app.command("match")
+def device_match(
+    ctx: typer.Context,
+    project: Path = typer.Argument(..., exists=True),
+    ip: Optional[str] = typer.Option(None, "--ip"),
+    serial: Optional[str] = typer.Option(None, "--serial"),
+    access_code: Optional[str] = typer.Option(None, "--access-code"),
+    name: Optional[str] = typer.Option(None, "--name", "-n"),
+    model: Optional[str] = typer.Option(None, "--model"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    confirm: bool = typer.Option(False, "--confirm", "--yes"),
+    ident_timeout: Optional[float] = typer.Option(None, "--timeout"),
+) -> None:
+    """Map project filaments onto AMS slots by color and type."""
+    _merge_ident(ctx, ip=ip, serial=serial, access_code=access_code, name=name, model=model, dry_run=dry_run, confirm=confirm, timeout=ident_timeout)
+    from bbl.device import mqtt_snapshot
+    from bbl.inspect import match_ams
+
+    flags = _flags(ctx)
+    if flags.get("dry_run"):
+        emit({"ok": True, "dry_run": True, "op": "ams match"}, "dry-run: ams match")
+        return
+    ident = _ident(ctx)
+    try:
+        snap = mqtt_snapshot(ident, timeout=float(flags.get("timeout") or 8))
+    except Exception as exc:  # noqa: BLE001
+        fail(f"match failed: {exc}")
+    rec = match_ams(snap.get("print") or {}, project)
+    rec["printer"] = ident.redacted()
+    nxt = []
+    if rec.get("ok") and rec.get("ams_mapping_flag"):
+        nxt = [f"bbl --json device print start {project} --use-ams --ams-mapping {rec['ams_mapping_flag']} --confirm"]
+    else:
+        nxt = ["bbl --json device ams", "bbl --json device summary"]
+    emit(rec, rec["summary"] + ("\n" + "\n".join(rec.get("warnings") or []) if rec.get("warnings") else ""), summary=rec["summary"], next_cmds=nxt)
+
+
 @device_app.command("status")
 def device_status(
     ctx: typer.Context,
@@ -505,6 +703,8 @@ def device_watch(
     ctx: typer.Context,
     follow: bool = typer.Option(False, "--follow", help="Keep streaming until interrupted."),
     count: int = typer.Option(3, "--count", help="Reports to print before exit (unless --follow)."),
+    until: Optional[str] = typer.Option(None, "--until", help="done|error|idle — exit when reached."),
+    until_timeout: float = typer.Option(0.0, "--until-timeout", help="Seconds to wait for --until (0=forever)."),
 
     ip: Optional[str] = typer.Option(None, "--ip"),
     serial: Optional[str] = typer.Option(None, "--serial"),
@@ -523,31 +723,52 @@ def device_watch(
         emit({"ok": True, "dry_run": True, "op": "subscribe device/{serial}/report"}, "dry-run: subscribe report topic")
         return
     ident = _ident(ctx)
+    goal = (until or "").lower().strip()
+    if goal and goal not in ("done", "error", "idle"):
+        fail("--until must be done|error|idle")
+    import time
+
+    from bbl.inspect import build_summary
+
     sess = MqttSession(ident, timeout=float(flags.get("timeout") or 8))
+    reached = None
     try:
         sess.connect()
         sess.publish(payload_start_push())
         sess.publish(payload_pushall("1"))
         seen = 0
         last_len = 0
+        deadline = time.time() + until_timeout if until_timeout else None
         while True:
             if len(sess.reports) > last_len:
                 for rec in sess.reports[last_len:]:
-                    if STATE.json_mode:
+                    if STATE.json_mode and not goal:
                         emit({"ok": True, "report": rec}, None)
                     else:
                         pr = rec.get("print") or {}
-                        if pr.get("command") == "push_status" or pr.get("gcode_state"):
+                        if (not STATE.json_mode) and (pr.get("command") == "push_status" or pr.get("gcode_state")):
                             typer.echo(fmt_status(pr if pr.get("gcode_state") else sess.state))
                             typer.echo("---")
                     seen += 1
                 last_len = len(sess.reports)
-                if not follow and seen >= count:
+                if goal:
+                    summ = build_summary(sess.state or {}, sess.version, model=ident.model)
+                    st = (summ.get("state") or "").upper()
+                    if goal == "done" and st in ("FINISH", "FAILED"):
+                        reached = st
+                        break
+                    if goal == "idle" and st in ("IDLE", "FINISH"):
+                        reached = st
+                        break
+                    if goal == "error" and (summ.get("print_error") not in (0, None, "0") or st == "FAILED"):
+                        reached = "error"
+                        break
+                elif not follow and seen >= count:
                     break
-            if not follow and seen >= count:
+            if not goal and not follow and seen >= count:
                 break
-            import time
-
+            if deadline and time.time() > deadline:
+                fail("watch --until timed out", code=3, until=goal)
             time.sleep(0.2)
     except KeyboardInterrupt:
         pass
@@ -555,6 +776,17 @@ def device_watch(
         fail(f"watch failed: {exc}")
     finally:
         sess.close()
+    if goal:
+        final = build_summary(sess.state or {}, sess.version, model=ident.model)
+        emit(
+            {"ok": True, "until": goal, "reached": reached, "reports": seen, **final},
+            f"until {goal} -> {reached or final.get('state')} ({seen} reports)",
+            summary=final.get("summary"),
+            next_cmds=["bbl --json device summary"],
+        )
+        if reached == "error" or (final.get("state") or "").upper() == "FAILED":
+            raise typer.Exit(2)
+        return
     if not STATE.json_mode:
         emit({"ok": True, "reports": seen}, f"received {seen} reports")
 
@@ -650,7 +882,15 @@ def device_hms(
     except Exception as exc:  # noqa: BLE001
         fail(f"hms failed: {exc}")
     pr = snap.get("print") or {}
-    emit({"ok": True, "hms": pr.get("hms") or [], "print_error": pr.get("print_error", 0)}, fmt_hms(pr))
+    from bbl.hms import decode_list
+
+    decoded = decode_list(pr.get("hms") or [])
+    emit(
+        {"ok": True, "hms": decoded, "print_error": pr.get("print_error", 0)},
+        fmt_hms(pr),
+        summary=f"{len(decoded)} HMS alert(s)" if decoded else "no HMS alerts",
+        next_cmds=["bbl --json device summary"],
+    )
 
 
 @device_app.command("lights")
@@ -874,6 +1114,7 @@ def print_start(
     no_vibration_cali: bool = typer.Option(False, "--no-vibration-cali"),
     no_layer_inspect: bool = typer.Option(False, "--no-layer-inspect"),
     dest: Optional[str] = typer.Option(None, "--dest"),
+    force: bool = typer.Option(False, "--force", help="Skip device ready preflight."),
 
     ip: Optional[str] = typer.Option(None, "--ip"),
     serial: Optional[str] = typer.Option(None, "--serial"),
@@ -915,6 +1156,27 @@ def print_start(
         return
     require_confirm(bool(flags.get("confirm")), "print start")
     ident = _ident(ctx)
+    if file.is_file() and not force and not flags.get("dry_run"):
+        from bbl.device import mqtt_snapshot as _snap
+        from bbl.inspect import assess_ready
+
+        try:
+            pre = assess_ready(
+                (_snap(ident, timeout=float(flags.get("timeout") or 8)).get("print") or {}),
+                project=file,
+                discover=_discover_for(ident),
+                model=ident.model,
+            )
+        except Exception as exc:  # noqa: BLE001
+            fail(f"preflight failed: {exc}")
+        if not pre.get("ready"):
+            fail(
+                pre.get("summary") or "printer not ready",
+                code=2,
+                reasons=pre.get("reasons"),
+                ams_match=pre.get("ams_match"),
+                next=["bbl --json device ready " + str(file), "bbl --json device match " + str(file)],
+            )
     payload = payload_project_file(
         remote_name,
         plate=plate,

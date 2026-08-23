@@ -63,7 +63,17 @@ def _scrub(obj: Any) -> Any:
     return obj
 
 
-def emit(data: dict[str, Any], human: str | Callable[[], str] | None = None) -> None:
+def emit(
+    data: dict[str, Any],
+    human: str | Callable[[], str] | None = None,
+    *,
+    summary: str | None = None,
+    next_cmds: list[str] | None = None,
+) -> None:
+    if summary:
+        data.setdefault("summary", summary)
+    if next_cmds is not None:
+        data.setdefault("next", next_cmds)
     data = _scrub(data)
     if STATE.json_mode:
         sys.stdout.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")

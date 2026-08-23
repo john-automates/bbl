@@ -7,6 +7,7 @@ Global: `--json` (stdout = one JSON object), `--verbose` / `-v` (stderr).
 | Command | Flags | Notes |
 |---|---|---|
 | `bbl version` | | bbl + official `BambuStudio-…` banner |
+| `bbl doctor` | `--no-device` `--timeout` | Studio, profiles, ffmpeg, printers.toml, SSDP, MQTT, write mode |
 | `bbl studio which` | | Resolved binary + profiles root |
 | `bbl studio --help-raw` | | Official `--help` passthrough |
 
@@ -24,8 +25,9 @@ Global: `--json` (stdout = one JSON object), `--verbose` / `-v` (stderr).
 
 | Command | Flags | Notes |
 |---|---|---|
-| `bbl project create` | `--from MODEL --printer --process --filament -o project.3mf` | Flatten + official `--export-3mf` |
+| `bbl project create` | `--from MODEL` (repeat) `--printer --process --filament` (repeat) `--filament-ids` `--assemble 0,1` `--preview plate.png` `-o project.3mf` | Multi-STL + optional fuse + plate PNG |
 | `bbl project info PROJECT` | | Official `--info` + 3MF metadata |
+| `bbl project preview PROJECT` | `-o plate.png --plate 1` | Extract Studio plate thumbnail |
 | `bbl set PROJECT KEY=VALUE…` | | Sidecar `PROJECT.bbl.json`; applied on next slice as `--key=value` |
 | `bbl get PROJECT KEY` | | Sidecar, then flattened presets, then 3MF |
 | `bbl slice PROJECT` | `--plate 0` `-o out.gcode.3mf` `--timeout 600` | Isolated cwd, xvfb, official `--slice` |
@@ -44,8 +46,11 @@ Env: `BAMBU_IP`, `BAMBU_SERIAL`, `BAMBU_ACCESS_CODE`, `BAMBU_PRINTER`, `BAMBU_MO
 | `bbl device discover` | `--timeout` | SSDP 1990/2021, no access code |
 | `bbl device add` | `--ip --serial --access-code --name --model` | `~/.config/bbl/printers.toml` mode 0600 |
 | `bbl device ls` | | Saved profiles (code redacted) |
-| `bbl device status` | identity | MQTT `pushall` + `get_version` |
-| `bbl device watch` | `--follow` `--count N` | Stream reports |
+| `bbl device status` | identity | MQTT `pushall` + `get_version` (raw) |
+| `bbl device summary` | identity | Compact job/AMS/HMS/write-capability for agents |
+| `bbl device ready [PROJECT]` | `--skip-ams` | Preflight; exit 2 if not safe to start. Humidity HMS is advisory. |
+| `bbl device match PROJECT` | | Map 3MF filaments onto AMS slots |
+| `bbl device watch` | `--follow` `--count N` `--until done\|error\|idle` `--until-timeout` | Stream, or wait for a terminal state |
 | `bbl device ams` | | Slots / humidity / remain |
 | `bbl device info` | | Modules + camera proto guess |
 | `bbl device hms` | | `hms[]` + `print_error` |
@@ -53,7 +58,7 @@ Env: `BAMBU_IP`, `BAMBU_SERIAL`, `BAMBU_ACCESS_CODE`, `BAMBU_PRINTER`, `BAMBU_MO
 | `bbl device gcode "G28"` | `--force` | `gcode_line`; refuses M109/M190 |
 | `bbl device files ls` | `--path /cache` | FTPS NLST/LIST |
 | `bbl device files push LOCAL` | `--dest /cache/name.gcode.3mf` | FTPS STOR |
-| `bbl device print start FILE` | `--plate 1 --use-ams --ams-mapping 0 --timelapse --no-bed-level --no-flow-cali --no-vibration-cali --no-layer-inspect --dest --confirm` | Upload if local, then `project_file` |
+| `bbl device print start FILE` | `--plate 1 --use-ams --ams-mapping 0 --timelapse --no-bed-level --no-flow-cali --no-vibration-cali --no-layer-inspect --dest --confirm --force` | Preflight then upload + `project_file` |
 | `bbl device print pause\|resume\|stop` | `--confirm` | QoS 1 |
 | `bbl device camera snap` | `-o snap.jpg --mode jpeg\|rtsps` | :6000 JPEG or ffmpeg RTSPS :322 |
 
