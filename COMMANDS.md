@@ -1,0 +1,60 @@
+# bbl commands
+
+Global: `--json` (stdout = one JSON object), `--verbose` / `-v` (stderr).
+
+## version / studio
+
+| Command | Flags | Notes |
+|---|---|---|
+| `bbl version` | | bbl + official `BambuStudio-…` banner |
+| `bbl studio which` | | Resolved binary + profiles root |
+| `bbl studio --help-raw` | | Official `--help` passthrough |
+
+## presets / catalog
+
+| Command | Flags | Notes |
+|---|---|---|
+| `bbl presets list` | `--type printer\|filament\|process` `--machine NAME` `--all` | Instantiable leaves by default |
+| `bbl presets show NAME` | `--type` `--machine` `--raw` | Flattened full JSON |
+| `bbl presets flatten FILE.json` | `-o out.json` | inherits+include resolver |
+| `bbl catalog` | `--type process\|machine\|filament` | Union of keys from flattened defaults |
+| `bbl catalog get KEY` | | One key: applies_to, default, source |
+
+## project / settings / slice
+
+| Command | Flags | Notes |
+|---|---|---|
+| `bbl project create` | `--from MODEL --printer --process --filament -o project.3mf` | Flatten + official `--export-3mf` |
+| `bbl project info PROJECT` | | Official `--info` + 3MF metadata |
+| `bbl set PROJECT KEY=VALUE…` | | Sidecar `PROJECT.bbl.json`; applied on next slice as `--key=value` |
+| `bbl get PROJECT KEY` | | Sidecar, then flattened presets, then 3MF |
+| `bbl slice PROJECT` | `--plate 0` `-o out.gcode.3mf` `--timeout 600` | Isolated cwd, xvfb, official `--slice` |
+| `bbl estimate PROJECT` | | `slice_info` / result.json; errors if not sliced |
+
+Dotted keys: `process.layer_height`, `filament[0].nozzle_temperature`, `printer.nozzle_diameter`, or bare `enable_support`.
+
+## device
+
+Identity on every command except `discover`: `--ip --serial --access-code --name --model --timeout --dry-run --confirm/--yes`.
+
+Env: `BAMBU_IP`, `BAMBU_SERIAL`, `BAMBU_ACCESS_CODE`, `BAMBU_PRINTER`, `BAMBU_MODEL`.
+
+| Command | Flags | Notes |
+|---|---|---|
+| `bbl device discover` | `--timeout` | SSDP 1990/2021, no access code |
+| `bbl device add` | `--ip --serial --access-code --name --model` | `~/.config/bbl/printers.toml` mode 0600 |
+| `bbl device ls` | | Saved profiles (code redacted) |
+| `bbl device status` | identity | MQTT `pushall` + `get_version` |
+| `bbl device watch` | `--follow` `--count N` | Stream reports |
+| `bbl device ams` | | Slots / humidity / remain |
+| `bbl device info` | | Modules + camera proto guess |
+| `bbl device hms` | | `hms[]` + `print_error` |
+| `bbl device lights [on\|off\|status]` | `--node chamber_light` | `ledctrl` (write needs `--confirm`) |
+| `bbl device gcode "G28"` | `--force` | `gcode_line`; refuses M109/M190 |
+| `bbl device files ls` | `--path /cache` | FTPS NLST/LIST |
+| `bbl device files push LOCAL` | `--dest /cache/name.gcode.3mf` | FTPS STOR |
+| `bbl device print start FILE` | `--plate 1 --use-ams --ams-mapping 0 --timelapse --no-bed-level --no-flow-cali --no-vibration-cali --no-layer-inspect --dest --confirm` | Upload if local, then `project_file` |
+| `bbl device print pause\|resume\|stop` | `--confirm` | QoS 1 |
+| `bbl device camera snap` | `-o snap.jpg --mode jpeg\|rtsps` | :6000 JPEG or ffmpeg RTSPS :322 |
+
+Writes need **LAN Only + Developer Mode**. `--dry-run` prints the payload and does not connect.

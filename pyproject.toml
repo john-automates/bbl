@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bbl"
+version = "0.1.0"
+description = "Agent-facing CLI for Bambu Studio + Bambu printers"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "John Gillis" }]
+urls = { Homepage = "https://github.com/john-automates/bbl", Repository = "https://github.com/john-automates/bbl" }
+dependencies = [
+    "typer>=0.12",
+    "bambulabs-api>=2.6",
+    "paho-mqtt>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+bbl = "bbl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slicer: integration tests that invoke official Bambu Studio",
+]
