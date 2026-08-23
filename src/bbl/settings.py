@@ -242,6 +242,32 @@ def apply_overrides(settings: dict[str, Any], overrides: list[Override]) -> dict
     return settings
 
 
+def harden_project_nozzles(project: Path) -> dict[str, Any]:
+    """Fill nozzle/filament fields the H2 CLI looks up before slice."""
+    settings = read_project_settings(project)
+    if not settings:
+        return {"ok": False, "changed": []}
+    changed: list[str] = []
+    diameters = settings.get("nozzle_diameter")
+    n = len(diameters) if isinstance(diameters, list) and diameters else 1
+    nvt = settings.get("nozzle_volume_type")
+    if not isinstance(nvt, list) or len(nvt) != n:
+        first = str(nvt[0]) if isinstance(nvt, list) and nvt else "Standard"
+        settings["nozzle_volume_type"] = [first] * n
+        changed.append("nozzle_volume_type")
+    colour = settings.get("filament_colour") or settings.get("filament_color")
+    if not colour:
+        settings["filament_colour"] = ["#00AE42"]
+        changed.append("filament_colour")
+    fmap = settings.get("filament_map")
+    if not fmap:
+        settings["filament_map"] = ["1"]
+        changed.append("filament_map")
+    if changed:
+        write_project_settings(project, settings)
+    return {"ok": True, "changed": changed}
+
+
 def bake_assignments(project: Path, assignments: list[str]) -> dict[str, Any]:
     ovs = [parse_assignment(a) for a in assignments]
     settings = read_project_settings(project)

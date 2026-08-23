@@ -193,6 +193,20 @@ def derive_nozzle_volume_type(flat: dict[str, Any]) -> None:
     flat["nozzle_volume_type"] = ["Standard"] * _infer_extruder_count(flat)
 
 
+def harden_machine_for_cli(flat: dict[str, Any]) -> None:
+    """Keep H2 dual-nozzle arrays consistent so CLI can resolve a nozzle."""
+    n = _infer_extruder_count(flat)
+    derive_nozzle_volume_type(flat)
+    nvt = flat.get("nozzle_volume_type")
+    if isinstance(nvt, list) and nvt and n:
+        first = str(nvt[0] or "Standard")
+        flat["nozzle_volume_type"] = [first] * n
+    if not isinstance(flat.get("filament_colour"), list) or not flat.get("filament_colour"):
+        flat["filament_colour"] = ["#00AE42"]
+    if not flat.get("filament_map"):
+        flat["filament_map"] = ["1"]
+
+
 def apply_cli_overlay(flat: dict[str, Any], index: ProfileIndex) -> bool:
     cli_path = index.profiles_root / index.vendor / "cli_config.json"
     if not cli_path.is_file():
@@ -280,6 +294,7 @@ def prepare_for_cli(
     if kind == "machine":
         out["printer_settings_id"] = leaf_name
         derive_nozzle_volume_type(out)
+        harden_machine_for_cli(out)
         if index:
             apply_cli_overlay(out, index)
             apply_machine_model_meta(out, index)

@@ -24,6 +24,7 @@ presets_app = typer.Typer(add_completion=False, no_args_is_help=True)
 catalog_app = typer.Typer(add_completion=False, no_args_is_help=False, invoke_without_command=True)
 project_app = typer.Typer(add_completion=False, no_args_is_help=True)
 config_app = typer.Typer(add_completion=False, no_args_is_help=True)
+mesh_app = typer.Typer(add_completion=False, no_args_is_help=True)
 device_app = typer.Typer(add_completion=False, no_args_is_help=True)
 files_app = typer.Typer(add_completion=False, no_args_is_help=True)
 print_app = typer.Typer(add_completion=False, no_args_is_help=True)
@@ -33,6 +34,7 @@ app.add_typer(presets_app, name="presets", help="System/user preset list and fla
 app.add_typer(catalog_app, name="catalog", help="PrintConfig keys from flattened defaults.")
 app.add_typer(project_app, name="project", help="Create and inspect 3MF projects.")
 app.add_typer(config_app, name="config", help="Process → Global and any PrintConfig key.")
+app.add_typer(mesh_app, name="mesh", help="Mesh quality asserts for CAD regressions.")
 app.add_typer(device_app, name="device", help="LAN MQTT/FTPS/camera (LAN Only + Developer Mode).")
 device_app.add_typer(files_app, name="files", help="FTPS :990 file list/push/pull.")
 device_app.add_typer(print_app, name="print", help="Start/pause/resume/stop a print.")
@@ -443,6 +445,136 @@ def config_set(
     )
 
 
+@app.command("check")
+def cmd_check(
+    path: Path = typer.Argument(..., exists=True, help="STL or 3MF"),
+    watertight: bool = typer.Option(False, "--watertight", help="Fail if the mesh is open"),
+    bbox: Optional[str] = typer.Option(None, "--bbox", help="Expected W,D,H mm"),
+    bbox_tol: float = typer.Option(0.8, "--bbox-tol"),
+    min_feature: Optional[float] = typer.Option(None, "--min-feature", help="Fail if thinnest feature is smaller"),
+    max_volumes: Optional[int] = typer.Option(None, "--max-volumes"),
+) -> None:
+    """Quality gate: mesh + settings-vs-geometry. Exit 2 if blocking."""
+    from bbl.agent import next_after_check
+    from bbl.quality import check_path
+
+    try:
+        rec = check_path(
+            path,
+            watertight=watertight,
+            bbox=bbox,
+            bbox_tol=bbox_tol,
+            min_feature=min_feature,
+            max_volumes=max_volumes,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        fail(str(exc))
+    lines = [f"score {rec['score']}  {'PASS' if rec['ok'] else 'FAIL'}"]
+    for iss in rec.get("issues") or []:
+        lines.append(f"{iss.get('severity', '?'):8} {iss.get('text')}")
+    emit(
+        rec,
+        "\n".join(lines),
+        summary=f"check {'ok' if rec['ok'] else 'failed'} score={rec['score']}",
+        next_cmds=next_after_check(str(path), rec["ok"]),
+    )
+    if rec.get("blocking") or not rec.get("ok"):
+        raise SystemExit(2)
+
+
+@mesh_app.command("assert")
+def mesh_assert(
+    path: Path = typer.Argument(..., exists=True),
+    watertight: bool = typer.Option(True, "--watertight/--no-watertight"),
+    bbox: Optional[str] = typer.Option(None, "--bbox", help="Expected W,D,H mm"),
+    bbox_tol: float = typer.Option(0.8, "--bbox-tol"),
+    min_feature: Optional[float] = typer.Option(None, "--min-feature"),
+    max_volumes: Optional[int] = typer.Option(1, "--max-volumes"),
+) -> None:
+    """CAD regression asserts (bbox, watertight, volume count)."""
+    from bbl.quality import check_path
+
+    rec = check_path(
+        path,
+        watertight=watertight,
+        bbox=bbox,
+        bbox_tol=bbox_tol,
+        min_feature=min_feature,
+        max_volumes=max_volumes,
+    )
+    emit(rec, rec.get("summary") or f"assert {'ok' if rec['ok'] else 'failed'}", summary=f"assert score={rec['score']}")
+    if rec.get("asserts") or rec.get("blocking"):
+        fail("mesh assert failed: " + "; ".join(rec.get("asserts") or ["blocking issues"]), code=2, **rec)
+
+
+@app.command("inspect")
+def cmd_inspect(project: Path = typer.Argument(..., exists=True)) -> None:
+    """Slice/gcode verdict: layers, time, grams, sanity warnings."""
+    from bbl.agent import next_after_inspect
+    from bbl.gcodeinfo import inspect_project
+
+    rec = inspect_project(project)
+    g = rec.get("gcode") or {}
+    est = rec.get("estimate") or {}
+    human = (
+        f"sliced={rec.get('sliced')} layers={g.get('layers')} z={g.get('max_z_mm')} "
+        f"time={est.get('prediction')} g={est.get('weight')}"
+    )
+    if rec.get("warnings"):
+        human += "\n" + "\n".join(rec["warnings"])
+    emit(rec, human, summary=human, next_cmds=next_after_inspect(str(project), bool(rec.get("ok"))))
+    if not rec.get("ok"):
+        raise SystemExit(2)
+
+
+@app.command("advise")
+def cmd_advise(
+    project: Optional[Path] = typer.Argument(None),
+    defect: Optional[str] = typer.Option(None, "--defect", help="stringing|warping|spaghetti|first-layer|…"),
+    hms: Optional[str] = typer.Option(None, "--hms", help="HMS id or text"),
+) -> None:
+    """Turn mesh/HMS/defect text into config set assignments."""
+    from bbl.advise import advise
+    from bbl.quality import check_path
+
+    issues = []
+    if project and project.is_file() and project.suffix.lower() in {".stl", ".3mf"}:
+        try:
+            issues = check_path(project).get("issues") or []
+        except (FileNotFoundError, ValueError):
+            issues = []
+    rec = advise(issues=issues, defect=defect, extra=[hms] if hms else None)
+    if project:
+        rec["project"] = str(project)
+        if rec.get("assignments"):
+            rec["apply"] = f"bbl --json config set {project} " + " ".join(rec["assignments"])
+    lines = [h["text"] for h in rec.get("hits") or []] or ["no matching advice"]
+    if rec.get("assignments"):
+        lines.append("set " + " ".join(rec["assignments"]))
+    nxt = list(rec.get("next") or [])
+    if rec.get("apply"):
+        nxt = [rec["apply"], *nxt]
+    emit(rec, "\n".join(lines), summary=rec.get("summary"), next_cmds=nxt)
+
+
+@project_app.command("objects")
+def project_objects(project: Path = typer.Argument(..., exists=True)) -> None:
+    """List plate object ids for `device print skip`."""
+    from bbl.threemf import list_plate_objects
+
+    try:
+        rec = list_plate_objects(project)
+    except (FileNotFoundError, ValueError) as exc:
+        fail(str(exc))
+    lines = [f"{o.get('id')}  {o.get('name')}" for o in rec.get("objects") or []]
+    emit(
+        rec,
+        "\n".join(lines) or "(no objects)",
+        summary=f"{len(rec.get('objects') or [])} object(s)",
+        next_cmds=[f"bbl --json device print skip IDS --confirm"],
+    )
+
+
 @app.command("slice")
 def cmd_slice(
     project: Path = typer.Argument(..., exists=True),
@@ -457,6 +589,13 @@ def cmd_slice(
     except FileNotFoundError as exc:
         fail(str(exc))
     if not result.get("ok"):
+        err = (result.get("stderr") or "") + (result.get("message") or "")
+        extra = {}
+        if "No valid nozzle" in err or "nozzle count" in err.lower():
+            extra["hint"] = (
+                "Official Studio CLI rejected the H2 nozzle map. Settings are baked; "
+                "slice in Bambu Studio GUI or retry after a Studio update. Do not print this 3MF."
+            )
         fail(
             result.get("message") or "slice failed",
             code=result.get("returncode") or 1,
@@ -464,6 +603,7 @@ def cmd_slice(
             result=result.get("result"),
             stdout_tail=(result.get("stdout") or "")[-2000:],
             stderr_tail=(result.get("stderr") or "")[-2000:],
+            **extra,
         )
     est = result.get("estimate") or {}
     from bbl.agent import next_after_slice
@@ -563,6 +703,26 @@ def _ident(ctx: typer.Context):
         )
     except ValueError as exc:
         fail(str(exc))
+
+
+def _publish_write(ctx: typer.Context, payload: dict, label: str) -> None:
+    from bbl.device import MqttSession, require_confirm
+
+    flags = _flags(ctx)
+    if flags.get("dry_run"):
+        emit({"ok": True, "dry_run": True, "payload": payload}, json.dumps(payload, indent=2))
+        return
+    require_confirm(bool(flags.get("confirm")), label)
+    ident = _ident(ctx)
+    sess = MqttSession(ident, timeout=float(flags.get("timeout") or 8))
+    try:
+        sess.connect()
+        sess.publish(payload)
+        emit({"ok": True, "payload": payload}, label, summary=label)
+    except Exception as exc:  # noqa: BLE001
+        fail(f"{label} failed: {exc}")
+    finally:
+        sess.close()
 
 
 def _flags(ctx: typer.Context) -> dict:
@@ -953,6 +1113,7 @@ def device_info(
 @device_app.command("hms")
 def device_hms(
     ctx: typer.Context,
+    clear: bool = typer.Option(False, "--clear", help="Send clean_print_error (needs --confirm)"),
     ip: Optional[str] = typer.Option(None, "--ip"),
     serial: Optional[str] = typer.Option(None, "--serial"),
     access_code: Optional[str] = typer.Option(None, "--access-code"),
@@ -963,6 +1124,11 @@ def device_hms(
     ident_timeout: Optional[float] = typer.Option(None, "--timeout"),
 ) -> None:
     _merge_ident(ctx, ip=ip, serial=serial, access_code=access_code, name=name, model=model, dry_run=dry_run, confirm=confirm, timeout=ident_timeout)
+    if clear:
+        from bbl.device import payload_clean_print_error
+
+        _publish_write(ctx, payload_clean_print_error(), "hms clear")
+        return
     from bbl.device import fmt_hms, mqtt_snapshot
 
     flags = _flags(ctx)
@@ -1319,6 +1485,50 @@ def _print_ctrl(ctx: typer.Context, action: str) -> None:
         fail(f"print {action} failed: {exc}")
     finally:
         sess.close()
+
+
+@print_app.command("skip")
+def print_skip(
+    ctx: typer.Context,
+    ids: str = typer.Argument(..., help="Comma-separated object ids from `project objects`"),
+    ip: Optional[str] = typer.Option(None, "--ip"),
+    serial: Optional[str] = typer.Option(None, "--serial"),
+    access_code: Optional[str] = typer.Option(None, "--access-code"),
+    name: Optional[str] = typer.Option(None, "--name", "-n"),
+    model: Optional[str] = typer.Option(None, "--model"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    confirm: bool = typer.Option(False, "--confirm", "--yes"),
+    ident_timeout: Optional[float] = typer.Option(None, "--timeout"),
+) -> None:
+    _merge_ident(ctx, ip=ip, serial=serial, access_code=access_code, name=name, model=model, dry_run=dry_run, confirm=confirm, timeout=ident_timeout)
+    from bbl.device import payload_skip_objects
+
+    obj_ids = _split_csv_ints(ids)
+    if not obj_ids:
+        fail("expected object ids, e.g. 2,3")
+    _publish_write(ctx, payload_skip_objects(obj_ids), f"skip objects {obj_ids}")
+
+
+@device_app.command("speed")
+def device_speed(
+    ctx: typer.Context,
+    profile: str = typer.Argument(..., help="silent|standard|sport|ludicrous"),
+    ip: Optional[str] = typer.Option(None, "--ip"),
+    serial: Optional[str] = typer.Option(None, "--serial"),
+    access_code: Optional[str] = typer.Option(None, "--access-code"),
+    name: Optional[str] = typer.Option(None, "--name", "-n"),
+    model: Optional[str] = typer.Option(None, "--model"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    confirm: bool = typer.Option(False, "--confirm", "--yes"),
+    ident_timeout: Optional[float] = typer.Option(None, "--timeout"),
+) -> None:
+    _merge_ident(ctx, ip=ip, serial=serial, access_code=access_code, name=name, model=model, dry_run=dry_run, confirm=confirm, timeout=ident_timeout)
+    from bbl.device import SPEED_PROFILE, payload_print_speed
+
+    key = profile.lower()
+    if key not in SPEED_PROFILE:
+        fail("speed must be silent|standard|sport|ludicrous")
+    _publish_write(ctx, payload_print_speed(key), f"speed {key}")
 
 
 @print_app.command("pause")

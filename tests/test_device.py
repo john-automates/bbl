@@ -1,10 +1,13 @@
 from bbl.device import (
     fmt_hms,
+    payload_clean_print_error,
     payload_gcode_line,
     payload_ledctrl,
     payload_pause,
+    payload_print_speed,
     payload_project_file,
     payload_pushall,
+    payload_skip_objects,
     project_file_url,
     require_confirm,
 )
@@ -51,6 +54,23 @@ def test_confirm_required():
     with pytest.raises(SystemExit):
         require_confirm(False, "print start")
     require_confirm(True, "print start")
+
+
+def test_skip_objects_payload():
+    p = payload_skip_objects([2, 5])
+    assert p["print"]["command"] == "skip_objects"
+    assert p["print"]["obj_list"] == [2, 5]
+
+
+def test_speed_payload():
+    p = payload_print_speed("silent")
+    assert p["print"]["command"] == "print_speed"
+    assert p["print"]["param"] == "1"
+
+
+def test_clean_print_error_payload():
+    p = payload_clean_print_error()
+    assert p["print"]["command"] == "clean_print_error"
 
 
 def test_fmt_hms_decodes():

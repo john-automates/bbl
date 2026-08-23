@@ -7,6 +7,7 @@ import re
 import zipfile
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree as ET
 
 
 def extract_plate_preview(project: Path, dest: Path, *, plate: int = 1) -> dict[str, Any]:
@@ -134,3 +135,38 @@ def _fold_object(model: str, settings: str, primary_id: str, other_id: str) -> t
         count=1,
     )
     return model, settings
+
+
+def list_plate_objects(project: Path) -> dict[str, Any]:
+    """Object ids from model_settings / 3dmodel — use with `device print skip`."""
+    project = Path(project)
+    if not zipfile.is_zipfile(project):
+        raise FileNotFoundError(f"not a 3mf: {project}")
+    objects: list[dict[str, Any]] = []
+    items: list[str] = []
+    with zipfile.ZipFile(project) as zf:
+        if "Metadata/model_settings.config" in zf.namelist():
+            raw = zf.read("Metadata/model_settings.config")
+            try:
+                root = ET.fromstring(raw)
+            except ET.ParseError:
+                root = None
+            if root is not None:
+                for obj in root.iter("object"):
+                    oid = obj.attrib.get("id")
+                    name = ""
+                    for meta in obj.findall("metadata"):
+                        if meta.attrib.get("key") == "name":
+                            name = meta.attrib.get("value") or ""
+                            break
+                    objects.append({"id": int(oid) if oid and oid.isdigit() else oid, "name": name})
+        if "3D/3dmodel.model" in zf.namelist():
+            model = zf.read("3D/3dmodel.model").decode("utf-8", errors="replace")
+            items = re.findall(r'<item objectid="(\d+)"', model)
+    return {
+        "ok": True,
+        "project": str(project),
+        "objects": objects,
+        "build_items": [int(x) for x in items],
+        "skip_ids": [o["id"] for o in objects if isinstance(o.get("id"), int)],
+    }

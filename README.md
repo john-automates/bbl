@@ -64,6 +64,18 @@ bbl --json config set project.3mf layer_height=0.16 wall_loops=3 seam_position=r
 
 `config set` / `bbl set` bake into the 3MF so Studio and `bbl slice` see the same values. Any PrintConfig key is allowed, including ones not in the grouped list.
 
+Quality loop (mesh → settings → slice → inspect → recover):
+
+```bash
+bbl --json check project.3mf --watertight
+bbl --json mesh assert body.stl --bbox 160,120,100 --min-feature 0.28
+bbl --json inspect project.gcode.3mf
+bbl --json advise project.3mf --defect stringing
+bbl --json project objects project.3mf
+bbl --json device print skip 2 --confirm
+bbl --json device speed silent --confirm
+```
+
 `print start` refuses unless `device ready` would pass. Override only with `--force`.
 
 ## Device writes
@@ -92,11 +104,13 @@ bbl presets list|show|flatten
 bbl catalog | catalog get KEY
 bbl project create|info|preview
 bbl config keys|show|get|set
+bbl check | mesh assert | inspect | advise
 bbl set | get | slice | estimate
-bbl device discover|add|ls|summary|ready|match|status|watch|ams|info|hms
+bbl device discover|add|ls|summary|ready|match|status|watch|ams|info|hms|speed
 bbl device files ls|push
-bbl device print start|pause|resume|stop
+bbl device print start|pause|resume|stop|skip
 bbl device camera snap
+bbl project objects
 ```
 
 ## Environment
