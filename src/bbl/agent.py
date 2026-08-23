@@ -28,10 +28,23 @@ def next_after_summary(state: str, *, ready: bool | None = None) -> list[str]:
 
 def next_after_create(output: str) -> list[str]:
     return [
+        f"bbl --json check {output}",
         f"bbl --json config show {output} --group quality",
         f"bbl --json slice {output}",
         f"bbl --json project preview {output} -o plate.png",
     ]
+
+
+def next_after_check(path: str, ok: bool) -> list[str]:
+    if not ok:
+        return [f"bbl --json advise {path}", f"bbl --json mesh assert {path} --watertight"]
+    return [f"bbl --json slice {path}", f"bbl --json inspect {path}"]
+
+
+def next_after_inspect(path: str, ok: bool) -> list[str]:
+    if not ok:
+        return [f"bbl --json slice {path}", f"bbl --json advise {path}"]
+    return [f"bbl --json device match {path}", f"bbl --json device ready {path}"]
 
 
 def next_after_set(project: str) -> list[str]:

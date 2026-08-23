@@ -460,6 +460,9 @@ def slice_project(
     filaments = data.get("filaments") or ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]
     triplet = flatten_triplet(machine, process, filaments, overrides=ovs)
     repair_3mf_xml(project)
+    from bbl.settings import harden_project_nozzles
+
+    nozzle_fix = harden_project_nozzles(project)
 
     with tempfile.TemporaryDirectory(prefix="bbl-slice-") as td:
         work = Path(td)
@@ -487,8 +490,9 @@ def slice_project(
         # handful of those names (`Invalid option --adaptive-layer-height`).
         # Overrides already live in the flattened --load-settings JSON and in
         # the baked 3MF project_settings.
-        if extra_args:
-            args.extend(extra_args)
+        extras = list(extra_args or [])
+        extras.append("--load-defaultfila=1")
+        args.extend(extras)
         args.append(str(project))
         vlog("slice flats in " + str(work))
         result = run_studio(args, cwd=work, timeout=timeout)
@@ -511,6 +515,7 @@ def slice_project(
                 result["message"] = "slicer reported success but wrote no gcode.3mf"
         result["resolved"] = triplet["resolved"]
         result["overrides"] = [o.raw for o in ovs]
+        result["nozzle_fix"] = nozzle_fix
         # estimate bits from result.json
         rj = result.get("result") or {}
         result["estimate"] = _estimate_from_result(rj)

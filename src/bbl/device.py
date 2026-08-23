@@ -106,6 +106,14 @@ def payload_print_speed(profile: str, sequence_id: str = "0") -> dict[str, Any]:
     return {"print": {"sequence_id": sequence_id, "command": "print_speed", "param": str(param)}}
 
 
+def payload_skip_objects(obj_ids: list[int], sequence_id: str = "0") -> dict[str, Any]:
+    return {"print": {"sequence_id": sequence_id, "command": "skip_objects", "obj_list": obj_ids}}
+
+
+def payload_clean_print_error(sequence_id: str = "0") -> dict[str, Any]:
+    return {"print": {"sequence_id": sequence_id, "command": "clean_print_error"}}
+
+
 def project_file_url(filename: str, model: str = "") -> str:
     name = filename.lstrip("/")
     family = (model or "").lower().replace(" ", "").replace("_", "")

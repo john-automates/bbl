@@ -65,6 +65,28 @@ def test_config_help():
     assert "show" in r.stdout
 
 
+def test_check_help():
+    r = runner.invoke(app, ["check", "--help"])
+    assert r.exit_code == 0
+    assert "watertight" in r.stdout
+
+
+def test_inspect_help():
+    r = runner.invoke(app, ["inspect", "--help"])
+    assert r.exit_code == 0
+
+
+def test_advise_defect_stringing():
+    r = runner.invoke(app, ["--json", "advise", "--defect", "stringing"])
+    assert r.exit_code == 0
+    assert "stringing" in r.stdout.lower() or "wipe" in r.stdout
+
+
+def test_print_skip_help():
+    r = runner.invoke(app, ["device", "print", "skip", "--help"])
+    assert r.exit_code == 0
+
+
 def test_config_keys_quality():
     r = runner.invoke(app, ["--json", "config", "keys", "--group", "quality"])
     assert r.exit_code == 0
