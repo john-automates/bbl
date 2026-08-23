@@ -52,7 +52,7 @@ bbl device print start out.gcode.3mf --use-ams --ams-mapping 3,1 --confirm
 bbl device watch --until done
 ```
 
-`--json` adds a one-line `summary` and a `next` list of suggested commands. See [SKILL.md](SKILL.md) for agent rules.
+`--json` adds a one-line `summary` and a `next` list of suggested commands. See [SKILL.md](SKILL.md) for printer/slice rules. CAD skills (design-for-FDM, OpenSCAD, fits, quality gate) live under [`.cursor/skills/`](.cursor/skills/).
 
 Process → Global (layer height, walls, infill, seam, brim, …) is first-class:
 
